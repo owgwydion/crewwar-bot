@@ -1,0 +1,69 @@
+name: Build Android APK
+
+on:
+  push:
+    branches: ["**"]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+
+    steps:
+      - name: Check out the code
+        uses: actions/checkout@v4
+
+      - name: Put the app files at the repo root
+        shell: bash
+        run: |
+          set -e
+          if [ ! -f buildozer.spec ]; then
+            SPEC=$(find . -name buildozer.spec -not -path './.git/*' | head -1)
+            if [ -z "$SPEC" ]; then
+              echo "::error::buildozer.spec not found anywhere in the repo."
+              exit 1
+            fi
+            DIR=$(dirname "$SPEC")
+            echo "App files found in '$DIR' - moving them to the repo root."
+            shopt -s dotglob
+            mv "$DIR"/* .
+          fi
+          echo "--- repo root now contains ---"
+          ls -la
+          for f in main.py crewwar_bot.py buildozer.spec; do
+            if [ ! -f "$f" ]; then echo "::error::$f is missing"; exit 1; fi
+          done
+
+      - name: Cache the Android SDK/NDK and buildozer state
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.buildozer
+            .buildozer
+          key: buildozer-${{ runner.os }}-${{ hashFiles('**/buildozer.spec') }}
+          restore-keys: buildozer-${{ runner.os }}-
+
+      - name: Build the APK
+        id: buildozer
+        uses: ArtemSBulgakov/buildozer-action@v1
+        with:
+          command: buildozer android debug
+          buildozer_version: stable
+
+      - name: Upload the APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: CrewWarBot-apk
+          path: ${{ steps.buildozer.outputs.filename }}
+          if-no-files-found: error
+
+      - name: Save the full log when the build fails
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-logs
+          path: |
+            .buildozer/android/platform/build-*/build.log
+            .buildozer/**/*.log
+          if-no-files-found: ignore
