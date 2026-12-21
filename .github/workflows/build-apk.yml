@@ -7,8 +7,10 @@ on:
 
 jobs:
   build:
-    runs-on: ubuntu-latest
-    timeout-minutes: 90
+    # Pinned on purpose. ubuntu-latest has moved to a release that several
+    # Android build dependencies do not publish packages for yet.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
 
     steps:
       - name: Check out the code
@@ -34,31 +36,53 @@ jobs:
           for f in main.py crewwar_bot.py buildozer.spec; do
             if [ ! -f "$f" ]; then echo "::error::$f is missing"; exit 1; fi
           done
+          # Unattended builds must not stop at the Android SDK licence prompt.
+          if ! grep -q '^android.accept_sdk_license' buildozer.spec; then
+            sed -i '/^\[app\]/a android.accept_sdk_license = True' buildozer.spec
+            echo "Added android.accept_sdk_license = True"
+          fi
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install the build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential ccache git zip unzip \
+            openjdk-17-jdk \
+            autoconf automake libtool libtool-bin pkg-config \
+            zlib1g-dev libncurses-dev libffi-dev libssl-dev \
+            cmake libltdl-dev patch
+          python -m pip install --upgrade pip wheel setuptools
+          python -m pip install buildozer Cython
 
       - name: Cache the Android SDK/NDK and buildozer state
         uses: actions/cache@v4
         with:
           path: |
             ~/.buildozer
+            ~/.gradle
             .buildozer
           key: buildozer-${{ runner.os }}-${{ hashFiles('**/buildozer.spec') }}
           restore-keys: buildozer-${{ runner.os }}-
 
       - name: Build the APK
-        id: buildozer
-        uses: ArtemSBulgakov/buildozer-action@v1
-        with:
-          command: buildozer android debug
-          buildozer_version: stable
+        env:
+          JAVA_HOME: /usr/lib/jvm/java-17-openjdk-amd64
+        run: |
+          buildozer -v android debug
 
       - name: Upload the APK
         uses: actions/upload-artifact@v4
         with:
           name: CrewWarBot-apk
-          path: ${{ steps.buildozer.outputs.filename }}
+          path: bin/*.apk
           if-no-files-found: error
 
-      - name: Save the full log when the build fails
+      - name: Save the logs when the build fails
         if: failure()
         uses: actions/upload-artifact@v4
         with:
